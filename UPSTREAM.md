@@ -6,7 +6,7 @@ commerce-video studio.
 | Field | Locked value |
 |---|---|
 | Upstream repository | `https://github.com/xixihhhh/clipforge.git` |
-| Bailu repository | `https://github.com/Atree-opc/bailu-clipforge.git` |
+| Bailu repository | `https://github.com/egretbai33/bailu-clipforge.git` |
 | Upstream default branch | `main` |
 | Locked upstream commit | `74bae61fdcced6c795f629e997d63680749fbfc4` |
 | Locked upstream tree | `36c001c6afde96f4db6e28df382a940b6b26c4b1` |
@@ -17,7 +17,7 @@ commerce-video studio.
 The canonical remotes are:
 
 ```text
-origin   https://github.com/Atree-opc/bailu-clipforge.git
+origin   https://github.com/egretbai33/bailu-clipforge.git
 upstream https://github.com/xixihhhh/clipforge.git
 ```
 
