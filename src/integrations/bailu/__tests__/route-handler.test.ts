@@ -14,9 +14,15 @@ import { handleCreateProject, handleGetRun, handleStartRun, studioRouteErrorResp
 import { BailuRuntimeConfigError, type BailuServiceRuntime } from "../runtime";
 import { BailuStudioService } from "../service";
 import { generateRealMp4 } from "./real-mp4";
+import { projectInputRevision } from "../project-input";
 
 const credentials: BailuServiceCredentials = { keyId: "main-local", secret: "route-handler-test-secret" };
 const roots: string[] = [];
+const pngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+const projectInput = {
+  media: { content_base64: pngBase64, content_sha256: createHash("sha256").update(Buffer.from(pngBase64, "base64")).digest("hex"), size_bytes: Buffer.from(pngBase64, "base64").length, mime_type: "image/png" as const },
+  script: { title: "单镜头", shot: { duration_seconds: 3, description: "商品静物", voiceover: "", camera: "static" as const } },
+};
 
 class RouteComposeAdapter implements ComposeAdapter {
   starts = 0;
@@ -39,6 +45,7 @@ function setup(): { sqlite: Database.Database; outputRoot: string; runtime: Bail
   migrate(drizzle(sqlite), { migrationsFolder: resolve(process.cwd(), "drizzle") });
   const outputRoot = mkdtempSync(join(tmpdir(), "bailu-route-output-"));
   roots.push(outputRoot);
+  process.env.APP_DATA_DIR = outputRoot;
   const ledger = new BailuServiceLedger(sqlite);
   const compose = new RouteComposeAdapter();
   const service = new BailuStudioService({
@@ -98,6 +105,7 @@ describe("Bailu Next route boundary", () => {
       contract_version: "bailu.studio/1.0",
       studio_project_binding_id: "binding-route-1",
       title: "路由商品短片",
+      input: projectInput,
     };
     const first = await handleCreateProject(
       signedRequest({
@@ -133,7 +141,7 @@ describe("Bailu Next route boundary", () => {
           contract_version: "bailu.studio/1.0",
           studio_run_id: "studio-run-route-1",
           operation: "compose",
-          input_sha256: "a".repeat(64),
+          input_sha256: projectInputRevision(projectInput),
           options: {},
         },
         idempotencyKey: "run-route-1",
@@ -187,6 +195,7 @@ describe("Bailu Next route boundary", () => {
       contract_version: "bailu.studio/1.0",
       studio_project_binding_id: "binding-route-1",
       title: "商品短片",
+      input: projectInput,
     };
     const first = signedRequest({
       pathname: "/api/bailu/v1/projects",

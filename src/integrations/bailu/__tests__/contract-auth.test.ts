@@ -18,6 +18,17 @@ import {
   type BailuServiceCredentials,
 } from "../auth";
 
+const pngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+const projectInput = {
+  media: {
+    content_base64: pngBase64,
+    content_sha256: createHash("sha256").update(Buffer.from(pngBase64, "base64")).digest("hex"),
+    size_bytes: Buffer.from(pngBase64, "base64").length,
+    mime_type: "image/png" as const,
+  },
+  script: { title: "单镜头", shot: { duration_seconds: 3, description: "商品静物", voiceover: "", camera: "static" as const } },
+};
+
 const credentials: BailuServiceCredentials = {
   keyId: "main-local",
   secret: "test-secret-that-never-leaves-this-process",
@@ -99,11 +110,14 @@ describe("bailu.studio/1.0 mirror parsers", () => {
       contract_version: "bailu.studio/1.0",
       studio_project_binding_id: "binding-1",
       title: "首饰商品短片",
+      input: projectInput,
     };
     expect(parseCreateProjectRequest(expected)).toEqual(expected);
     expect(() => parseCreateProjectRequest({ ...expected, workspace_id: "must-not-cross" })).toThrow(
       "studio_request_invalid",
     );
+    expect(() => parseCreateProjectRequest({ ...expected, input: { ...projectInput, media: { ...projectInput.media, path: "C:/secret.png" } } })).toThrow("studio_request_invalid");
+    expect(() => parseCreateProjectRequest({ ...expected, input: { ...projectInput, media: { ...projectInput.media, url: "https://example.com/a.png" } } })).toThrow("studio_request_invalid");
   });
 
   it("accepts compose-only runs with a strict existing-option allowlist", () => {

@@ -5,6 +5,23 @@ import { getDataDir, getMigrationsDir } from "@/lib/paths";
 import { db, dbInitError, dbMigrationError } from "@/lib/db";
 import { projects } from "@/lib/db/schema";
 import { sql } from "drizzle-orm";
+import { spawnSync } from "child_process";
+import { ffmpegBin, ffprobeBin } from "@/lib/ffmpeg-path";
+
+function probeBinary(binary: string): { path: string; exists: boolean | null; ready: boolean; version: string | null } {
+  const result = spawnSync(binary, ["-version"], {
+    encoding: "utf8",
+    windowsHide: true,
+    timeout: 5_000,
+    maxBuffer: 256 * 1024,
+  });
+  return {
+    path: binary,
+    exists: binary === "ffmpeg" || binary === "ffprobe" ? null : fs.existsSync(binary),
+    ready: result.status === 0 && !result.error,
+    version: result.status === 0 ? (result.stdout.split(/\r?\n/u)[0] || null) : null,
+  };
+}
 
 /**
  * 一站式自诊断接口：用户报障时只需截 http://127.0.0.1:<端口>/api/health 一张图，
@@ -24,9 +41,21 @@ export async function GET() {
 
   const migrationsDir = getMigrationsDir();
   const dataDir = getDataDir();
-  const ffmpeg = process.env.FFMPEG_PATH || "system";
+  const ffmpeg = probeBinary(ffmpegBin());
+  const ffprobe = probeBinary(ffprobeBin());
+  const dbReady = dbStatus === "ok" && dbInitError === null && dbMigrationError === null;
+  const dataDirWritable = (() => {
+    try {
+      fs.accessSync(dataDir, fs.constants.W_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  })();
+  const migrationsDirExists = fs.existsSync(migrationsDir);
 
   return NextResponse.json({
+    ready: dbReady && dataDirWritable && migrationsDirExists && ffmpeg.ready && ffprobe.ready,
     version: process.env.npm_package_version || "unknown",
     time: new Date().toISOString(),
     runtime: {
@@ -46,20 +75,11 @@ export async function GET() {
     },
     paths: {
       dataDir,
-      dataDirWritable: (() => {
-        try {
-          fs.accessSync(dataDir, fs.constants.W_OK);
-          return true;
-        } catch {
-          return false;
-        }
-      })(),
+      dataDirWritable,
       migrationsDir,
-      migrationsDirExists: fs.existsSync(migrationsDir),
+      migrationsDirExists,
     },
-    ffmpeg: {
-      path: ffmpeg,
-      exists: ffmpeg === "system" ? null : fs.existsSync(ffmpeg),
-    },
+    ffmpeg,
+    ffprobe,
   });
 }

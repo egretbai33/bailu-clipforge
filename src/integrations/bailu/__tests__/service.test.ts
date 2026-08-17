@@ -28,9 +28,15 @@ import { BailuServiceLedger } from "../ledger";
 import { BailuStudioService } from "../service";
 import { probeMedia } from "@/lib/media-probe";
 import { generateRealMp4 } from "./real-mp4";
+import { projectInputRevision } from "../project-input";
 
 const roots: string[] = [];
 const credentials: BailuServiceCredentials = { keyId: "main-local", secret: "callback-test-secret" };
+const pngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+const projectInput = {
+  media: { content_base64: pngBase64, content_sha256: createHash("sha256").update(Buffer.from(pngBase64, "base64")).digest("hex"), size_bytes: Buffer.from(pngBase64, "base64").length, mime_type: "image/png" as const },
+  script: { title: "单镜头", shot: { duration_seconds: 3, description: "商品静物", voiceover: "", camera: "static" as const } },
+};
 
 class FakeComposeAdapter implements ComposeAdapter {
   starts = 0;
@@ -61,6 +67,7 @@ function setup(callbackUrl?: string, fetchImpl: typeof fetch = vi.fn()): {
   migrate(drizzle(sqlite), { migrationsFolder: resolve(process.cwd(), "drizzle") });
   const outputRoot = mkdtempSync(join(tmpdir(), "bailu-output-"));
   roots.push(outputRoot);
+  process.env.APP_DATA_DIR = outputRoot;
   const ledger = new BailuServiceLedger(sqlite);
   const compose = new FakeComposeAdapter();
   const callback = new BailuCallbackDelivery(ledger, { credentials, callbackUrl, fetchImpl, nowSeconds: () => 1_800_000_000 });
@@ -71,7 +78,7 @@ function setup(callbackUrl?: string, fetchImpl: typeof fetch = vi.fn()): {
 function create(service: BailuStudioService): string {
   return service.createProject(
     { idempotencyKey: "create-1", requestSha256: "a".repeat(64) },
-    { contract_version: "bailu.studio/1.0", studio_project_binding_id: "binding-1", title: "商品短片" },
+    { contract_version: "bailu.studio/1.0", studio_project_binding_id: "binding-1", title: "商品短片", input: projectInput },
   ).external_project_id;
 }
 
@@ -80,7 +87,7 @@ function runRequest() {
     contract_version: "bailu.studio/1.0" as const,
     studio_run_id: "studio-run-1",
     operation: "compose" as const,
-    input_sha256: "b".repeat(64),
+    input_sha256: projectInputRevision(projectInput),
     options: {},
   };
 }
@@ -227,6 +234,21 @@ describe("fixed callback URL", () => {
 });
 
 describe("signed service execution", () => {
+  it("materializes the same canonical input into distinct project-scoped editing rows", () => {
+    const { sqlite, service } = setup();
+    create(service);
+    service.createProject(
+      { idempotencyKey: "create-2", requestSha256: "b".repeat(64) },
+      { contract_version: "bailu.studio/1.0", studio_project_binding_id: "binding-2", title: "商品短片 2", input: projectInput },
+    );
+    expect(sqlite.prepare("SELECT count(*) AS count FROM projects").get()).toMatchObject({ count: 2 });
+    expect(sqlite.prepare("SELECT count(*) AS count FROM assets").get()).toMatchObject({ count: 2 });
+    expect(sqlite.prepare("SELECT count(*) AS count FROM scripts").get()).toMatchObject({ count: 2 });
+    const refs = sqlite.prepare("SELECT file_path FROM assets ORDER BY project_id").all() as Array<{ file_path: string }>;
+    expect(refs.every(({ file_path }) => file_path.startsWith("/api/files/bailu/"))).toBe(true);
+    sqlite.close();
+  });
+
   it("replays create/run without a second project or compose", async () => {
     const { sqlite, service, compose } = setup();
     const externalProjectId = create(service);

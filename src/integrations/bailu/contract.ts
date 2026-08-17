@@ -29,12 +29,13 @@ export interface CreateProjectRequest {
   contract_version: typeof STUDIO_CONTRACT_VERSION;
   studio_project_binding_id: string;
   title: string;
+  input: StudioProjectInput;
 }
 
 export interface CreateProjectResponse {
   contract_version: typeof STUDIO_CONTRACT_VERSION;
   external_project_id: string;
-  external_revision: null;
+  external_revision: string;
   state: "active";
 }
 
@@ -51,6 +52,16 @@ export interface ComposeOptions {
   product_card?: boolean;
   cta_text?: string;
   label?: string;
+}
+
+export type StudioInputMediaType = "image/png" | "image/jpeg";
+export type StudioInputCamera = "static" | "zoom_in_slow" | "pan_left" | "pan_right" | "ken_burns";
+export interface StudioProjectInput {
+  media: { content_base64: string; content_sha256: string; size_bytes: number; mime_type: StudioInputMediaType };
+  script: {
+    title: string;
+    shot: { duration_seconds: number; description: string; voiceover: string; camera: StudioInputCamera };
+  };
 }
 
 export interface RunRequest {
@@ -101,7 +112,11 @@ export interface ServiceErrorResponse {
   error_summary: string;
 }
 
-const CREATE_KEYS = new Set(["contract_version", "studio_project_binding_id", "title"]);
+const CREATE_KEYS = new Set(["contract_version", "studio_project_binding_id", "title", "input"]);
+const INPUT_KEYS = new Set(["media", "script"]);
+const MEDIA_KEYS = new Set(["content_base64", "content_sha256", "size_bytes", "mime_type"]);
+const SCRIPT_KEYS = new Set(["title", "shot"]);
+const SHOT_KEYS = new Set(["duration_seconds", "description", "voiceover", "camera"]);
 const RUN_KEYS = new Set(["contract_version", "studio_run_id", "operation", "input_sha256", "options"]);
 const OPTION_KEYS = new Set([
   "resolution",
@@ -159,10 +174,46 @@ export function parseCreateProjectRequest(value: unknown): CreateProjectRequest 
   if (row.contract_version !== STUDIO_CONTRACT_VERSION) invalid();
   if (typeof row.studio_project_binding_id !== "string" || !TOKEN.test(row.studio_project_binding_id)) invalid();
   if (typeof row.title !== "string" || row.title.trim().length === 0 || row.title.length > 200) invalid();
+  const input = record(row.input);
+  exactKeys(input, INPUT_KEYS);
+  const media = record(input.media);
+  exactKeys(media, MEDIA_KEYS);
+  if (typeof media.content_base64 !== "string" || media.content_base64.length === 0 || /\s/u.test(media.content_base64)
+    || typeof media.content_sha256 !== "string" || !SHA256.test(media.content_sha256)
+    || !Number.isSafeInteger(media.size_bytes) || (media.size_bytes as number) <= 0 || (media.size_bytes as number) > 25 * 1024 * 1024
+    || !["image/png", "image/jpeg"].includes(media.mime_type as string)) invalid();
+  const bytes = Buffer.from(media.content_base64, "base64");
+  if (bytes.length !== media.size_bytes || bytes.toString("base64") !== media.content_base64) invalid();
+  const script = record(input.script);
+  exactKeys(script, SCRIPT_KEYS);
+  if (typeof script.title !== "string" || script.title.trim().length === 0 || script.title.length > 120) invalid();
+  const shot = record(script.shot);
+  exactKeys(shot, SHOT_KEYS);
+  if (!Number.isInteger(shot.duration_seconds) || (shot.duration_seconds as number) < 1 || (shot.duration_seconds as number) > 15
+    || typeof shot.description !== "string" || shot.description.trim().length === 0 || shot.description.length > 500
+    || typeof shot.voiceover !== "string" || shot.voiceover.length > 500
+    || typeof shot.camera !== "string" || !["static", "zoom_in_slow", "pan_left", "pan_right", "ken_burns"].includes(shot.camera)) invalid();
   return {
     contract_version: STUDIO_CONTRACT_VERSION,
     studio_project_binding_id: row.studio_project_binding_id,
     title: row.title.trim(),
+    input: {
+      media: {
+        content_base64: media.content_base64,
+        content_sha256: media.content_sha256,
+        size_bytes: media.size_bytes as number,
+        mime_type: media.mime_type as StudioInputMediaType,
+      },
+      script: {
+        title: script.title.trim(),
+        shot: {
+          duration_seconds: shot.duration_seconds as number,
+          description: shot.description.trim(),
+          voiceover: shot.voiceover,
+          camera: shot.camera as StudioInputCamera,
+        },
+      },
+    },
   };
 }
 

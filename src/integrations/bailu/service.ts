@@ -49,11 +49,13 @@ export class BailuStudioService {
       idempotencyKey: identity.idempotencyKey,
       requestSha256: identity.requestSha256,
       title: request.title,
+      projectInput: request.input,
     });
+    if (!created.externalRevision) throw new StudioServiceError("studio_input_invalid", 400, "Studio input is invalid");
     return {
       contract_version: STUDIO_CONTRACT_VERSION,
       external_project_id: created.externalProjectId,
-      external_revision: null,
+      external_revision: created.externalRevision,
       state: "active",
     };
   }
@@ -70,6 +72,7 @@ export class BailuStudioService {
       studioRunId: request.studio_run_id,
       externalProjectId,
       externalTaskId,
+      inputRevision: request.input_sha256,
     });
     if (run.replayed) {
       if (run.terminalPayload?.state === "failed") {

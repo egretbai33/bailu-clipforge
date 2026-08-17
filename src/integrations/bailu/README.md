@@ -4,8 +4,8 @@ This directory is a runtime mirror of the minimum ClipForge-facing surface of
 the main platform's `bailu.studio/1.0` contract. The authority file is:
 
 ```text
-多自媒体平台管理中心/src/shared/contracts-studio.ts
-SHA-256 5b49fbdca56a56cdc790bf41841878268d8702270c3110b790a67411726f74ce
+多媒体管理中心/src/shared/contracts-studio.ts
+SHA-256 03f42ca151e06c50831842734ad9d2551be57d9ca50b7d4b61b582aef67537db
 ```
 
 The mirror is deliberately strict and cannot evolve independently. ClipForge
@@ -18,6 +18,7 @@ keeps Campaign, workflow-run, Artifact/Lineage, review and delivery authority.
 BAILU_STUDIO_HMAC_KEY_ID       fixed service key identifier
 BAILU_STUDIO_HMAC_SECRET       HMAC-SHA256 secret
 BAILU_STUDIO_CALLBACK_URL      optional fixed terminal callback URL
+APP_DATA_DIR                   required writable ClipForge data/SQLite root
 ```
 
 The callback URL is environment-only. Request bodies cannot override it. Its
@@ -64,7 +65,7 @@ idempotency key.
 Create:
 
 ```json
-{"contract_version":"bailu.studio/1.0","studio_project_binding_id":"...","title":"..."}
+{"contract_version":"bailu.studio/1.0","studio_project_binding_id":"...","title":"...","input":{"media":{"content_base64":"<canonical base64>","content_sha256":"<64 lowercase hex>","size_bytes":356513,"mime_type":"image/png"},"script":{"title":"...","shot":{"duration_seconds":3,"description":"...","voiceover":"","camera":"zoom_in_slow"}}}}
 ```
 
 Run:
@@ -76,7 +77,13 @@ Run:
 `options` allows only existing compose controls: `resolution`, `aspect_ratio`,
 `render_preset`, `caption_preset`, `aigc_badge`, `free_tts`, `free_bgm`,
 `bgm_duck`, `voice_ground`, `product_card`, `cta_text`, and `label`. Paths,
-provider credentials, callback URLs and unknown fields are rejected.
+provider credentials, callback URLs and unknown fields are rejected. Create
+also rejects path/URL locators and credentials: the main service sends verified
+bytes plus immutable facts. ClipForge writes the bytes under
+`APP_DATA_DIR/uploads/bailu/<project>/<sha>.<ext>` and persists only its own
+`/api/files/...` editing reference. The returned `external_revision` is the
+canonical hash of media facts plus the single-shot script and is required by
+every compose request.
 
 Routes:
 

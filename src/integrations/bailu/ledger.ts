@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "crypto";
 import type Database from "better-sqlite3";
-import type { RunStatusResponse } from "./contract";
+import type { CreateProjectResponse, RunStatusResponse, StudioProjectInput } from "./contract";
+import { materializeProjectInput } from "./project-input";
 
 type RequestKind = "create_project" | "compose";
 type LedgerState = "submitted" | "running" | "succeeded" | "failed" | "remote_state_unknown";
@@ -108,7 +109,8 @@ export class BailuServiceLedger {
     idempotencyKey: string;
     requestSha256: string;
     title: string;
-  }): { externalProjectId: string; replayed: boolean } {
+    projectInput?: StudioProjectInput;
+  }): { externalProjectId: string; externalRevision: string | null; replayed: boolean } {
     return this.sqlite.transaction(() => {
       const select = this.sqlite.prepare("SELECT * FROM bailu_service_requests WHERE idempotency_key = ?");
       const existing = requestRow(select, input.idempotencyKey);
@@ -120,23 +122,46 @@ export class BailuServiceLedger {
         ) {
           throw new BailuLedgerError("studio_idempotency_conflict", 409);
         }
-        return { externalProjectId: existing.external_project_id, replayed: true };
+        if (!input.projectInput) return { externalProjectId: existing.external_project_id, externalRevision: null, replayed: true };
+        let payload: CreateProjectResponse;
+        try { payload = JSON.parse(existing.terminal_payload ?? "null") as CreateProjectResponse; }
+        catch { throw new BailuLedgerError("studio_idempotency_conflict", 409); }
+        if (payload.external_project_id !== existing.external_project_id || !/^[0-9a-f]{64}$/u.test(payload.external_revision)) {
+          throw new BailuLedgerError("studio_idempotency_conflict", 409);
+        }
+        return { externalProjectId: existing.external_project_id, externalRevision: payload.external_revision, replayed: true };
       }
 
       const externalProjectId = randomUUID();
       const now = nowSeconds();
-      this.sqlite
-        .prepare("INSERT INTO projects (id, name, status, created_at, updated_at) VALUES (?, ?, 'draft', ?, ?)")
-        .run(externalProjectId, input.title, now, now);
+      if (!input.projectInput) {
+        this.sqlite.prepare("INSERT INTO projects (id, name, status, created_at, updated_at) VALUES (?, ?, 'draft', ?, ?)")
+          .run(externalProjectId, input.title, now, now);
+        this.sqlite.prepare(`INSERT INTO bailu_service_requests (
+          idempotency_key, request_kind, request_sha256, external_project_id,
+          state, callback_status, callback_attempts, created_at, updated_at
+        ) VALUES (?, 'create_project', ?, ?, 'succeeded', 'not_configured', 0, ?, ?)`)
+          .run(input.idempotencyKey, input.requestSha256, externalProjectId, now, now);
+        return { externalProjectId, externalRevision: null, replayed: false };
+      }
+      const materialized = materializeProjectInput(this.sqlite, externalProjectId, input.title, input.projectInput);
+      const payload: CreateProjectResponse = {
+        contract_version: "bailu.studio/1.0",
+        external_project_id: externalProjectId,
+        external_revision: materialized.revision,
+        state: "active",
+      };
+      const terminalPayload = JSON.stringify(payload);
       this.sqlite
         .prepare(
           `INSERT INTO bailu_service_requests (
              idempotency_key, request_kind, request_sha256, external_project_id,
-             state, callback_status, callback_attempts, created_at, updated_at
-           ) VALUES (?, 'create_project', ?, ?, 'succeeded', 'not_configured', 0, ?, ?)`,
+             state, terminal_payload, terminal_payload_sha256, callback_status, callback_attempts, created_at, updated_at
+           ) VALUES (?, 'create_project', ?, ?, 'succeeded', ?, ?, 'not_configured', 0, ?, ?)`,
         )
-        .run(input.idempotencyKey, input.requestSha256, externalProjectId, now, now);
-      return { externalProjectId, replayed: false };
+        .run(input.idempotencyKey, input.requestSha256, externalProjectId, terminalPayload,
+          createHash("sha256").update(terminalPayload).digest("hex"), now, now);
+      return { externalProjectId, externalRevision: materialized.revision, replayed: false };
     })();
   }
 
@@ -146,10 +171,21 @@ export class BailuServiceLedger {
     studioRunId: string;
     externalProjectId: string;
     externalTaskId: string;
+    inputRevision?: string;
   }): BailuRunLedgerRecord & { replayed: boolean } {
     return this.sqlite.transaction(() => {
       const project = this.sqlite.prepare("SELECT id FROM projects WHERE id = ?").get(input.externalProjectId);
       if (!project) throw new BailuLedgerError("studio_project_not_found", 404);
+      const create = this.sqlite.prepare(`SELECT terminal_payload FROM bailu_service_requests
+        WHERE request_kind='create_project' AND external_project_id=? AND state='succeeded'`).get(input.externalProjectId) as { terminal_payload: string | null } | undefined;
+      let boundRevision: string | null = null;
+      try {
+        const parsed = JSON.parse(create?.terminal_payload ?? "null") as { external_revision?: unknown } | null;
+        boundRevision = typeof parsed?.external_revision === "string" ? parsed.external_revision : null;
+      } catch { /* rejected below */ }
+      if (input.inputRevision !== undefined && boundRevision !== input.inputRevision) {
+        throw new BailuLedgerError("studio_input_revision_mismatch", 409);
+      }
 
       const byIdempotency = requestRow(
         this.sqlite.prepare("SELECT * FROM bailu_service_requests WHERE idempotency_key = ?"),
